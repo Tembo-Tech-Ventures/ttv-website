@@ -1,6 +1,6 @@
 import { createId } from "@paralleldrive/cuid2";
 import type { APIContext } from "astro";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { callBookedAttention, callCancelledAttention, callProposedAttention } from "@/lib/attention/call-producers";
 import { listAttention } from "@/lib/attention/service";
 import { channelRequest } from "@/lib/channels/http";
@@ -54,15 +54,25 @@ const proposals = (s: MeetingFixture) => s.database.prepare("SELECT id, proposed
 const lines = (s: MeetingFixture, channelId: string) => s.database.prepare(`SELECT body, authorId, embeds FROM channel_message
     WHERE channelId = ? AND deletedAt IS NULL ORDER BY seq`).all(channelId) as { body: string; authorId: string; embeds: string }[];
 
-/** The conversation's cards, as an open page reads them through GET /api/channels/:id/messages. */
+/**
+ * The conversation's cards, as an open page reads them through GET /api/channels/:id/messages, at the
+ * fixture's clock. A suggestion's card reads as expired once all its times have started, and the
+ * channel read takes that "now" from Date (proposalCard's default), so Date is pinned to the fixture
+ * for the read; on the wall clock every card would expire once T0's dates are in the past.
+ */
 async function cards(s: Fixture, user: string = PEOPLE.david) {
   const request = new Request(`${ORIGIN}/api/channels/x/messages`, { headers: { Origin: ORIGIN } });
   const locals = { user: { id: user }, personalAccessToken: null } as unknown as App.Locals;
   const ctx = { request, locals, params: { id: s.conversation } } as Pick<APIContext, "request" | "locals" | "params">;
-  const response = await channelRequest("listMessages", ctx, { DB: s.d1, PLATFORM_FLAGS_OVERRIDE: "all" } as Parameters<typeof channelRequest>[2]);
-  expect(response.status).toBe(200);
-  const page = MessageList.parse(await response.json());
-  return page.items.flatMap((item) => item.embeds) as (CallProposalCardView | MeetingCardView)[];
+  vi.useFakeTimers({ toFake: ["Date"], now: s.now() });
+  try {
+    const response = await channelRequest("listMessages", ctx, { DB: s.d1, PLATFORM_FLAGS_OVERRIDE: "all" } as Parameters<typeof channelRequest>[2]);
+    expect(response.status).toBe(200);
+    const page = MessageList.parse(await response.json());
+    return page.items.flatMap((item) => item.embeds) as (CallProposalCardView | MeetingCardView)[];
+  } finally {
+    vi.useRealTimers();
+  }
 }
 const proposalCards = async (s: Fixture, user?: string) =>
   (await cards(s, user)).filter((card): card is CallProposalCardView => card.type === "callProposal");
