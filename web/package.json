@@ -76,6 +76,7 @@
     "http-cache-semantics": "^4.3.0",
     "postcss-selector-parser": "^7.1.6",
     "smol-toml": "^1.9.1",
+    "ws": "^8.23.1",
     "@lexical/headless": {
       "happy-dom": "21.0.4"
     }
