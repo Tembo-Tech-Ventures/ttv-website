@@ -1,4 +1,4 @@
-import type { SamClaims } from "./oidc";
+import type { SamClaims } from "@/lib/sam-oidc/oidc";
 
 /** The Worker variables that switch SAM login on. Production never receives them (scripts/cloudflare/lib.mjs). */
 export interface SamLoginEnvironment {

@@ -32,6 +32,7 @@ export function toFeedbackJson(record: FeedbackRecord, origin: string) {
     adminNote: record.adminNote,
     resolutionUrl: record.resolutionUrl,
     handledBy: record.handledBy,
+    handledByAgent: record.handledByAgent,
     sensitive: record.sensitive,
     theme: record.theme,
     createdAt: record.createdAt.toISOString(),

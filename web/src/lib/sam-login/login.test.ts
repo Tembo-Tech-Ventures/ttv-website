@@ -9,7 +9,7 @@ import { capabilitiesFor, type ChannelAccessTarget } from "@/lib/platform/server
 import { createSqliteD1, readMigration } from "@/test/sqlite-d1";
 import { handleSamLogin, resolveSamLogin, SAM_SESSION_MARKER, SamLoginAccessError, type SamLoginWorkerEnv } from "./login";
 import { SAM_PERSONA_KEYS, SAM_PERSONAS, type SamPersona } from "./personas";
-import { createSigner, NOW, ORIGIN, PROJECT_ID, SAM_USER_ID, samClaims, type TestSigner } from "./test-tokens";
+import { createSigner, NOW, ORIGIN, PROJECT_ID, SAM_USER_ID, samClaims, type TestSigner } from "@/lib/sam-oidc/test-tokens";
 
 const SECRET = "test-better-auth-secret-at-least-32-characters";
 let signer: TestSigner;

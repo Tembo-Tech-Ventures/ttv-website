@@ -23,7 +23,7 @@ const NOTE: FeedbackRecord = {
   id: "note", kind: "CONFUSING", status: "NEW", message: "I could not find last week's session.",
   pageUrl: "https://ttv.invalid/dashboard/cohort/sessions", pageTitle: "Sessions", context: sanitizeFeedbackContext({}),
   appVersion: null, response: "Thanks, we're looking.", adminNote: null, resolutionUrl: null,
-  user: { id: "synthetic-wanjiku", name: "Wanjiku Mwangi", email: "wanjiku@example.test" }, handledBy: null, sensitive: true,
+  user: { id: "synthetic-wanjiku", name: "Wanjiku Mwangi", email: "wanjiku@example.test" }, handledBy: null, handledByAgent: null, sensitive: true,
   theme: null, createdAt: AT, updatedAt: AT, resolvedAt: null, attachments: [],
 };
 
@@ -73,6 +73,13 @@ describe("a feedback note on the style guide", () => {
     expect(body).toMatch(/<input[^>]*id="resolutionUrl"[^>]*type="url"/);
     expect(count(body, /data-variant="primary"/g)).toBe(1);
     expect(body).toMatch(/<button type="submit" data-variant="primary"[^>]*>Save changes<\/button>/);
+  });
+
+  it("says who last handled the note: an admin by name, or the triage agent and its SAM task", async () => {
+    store.get.mockResolvedValue({ ...NOTE, handledBy: { id: "synthetic-admin", name: "Rafa Admin" } });
+    expect((await visit()).body).toContain("Rafa Admin, 3 Nov 2026, 09:13 UTC");
+    store.get.mockResolvedValue({ ...NOTE, handledByAgent: { grantId: "grant-1", purpose: "feedback-triage", samTaskId: "01MTASK" } });
+    expect((await visit()).body).toContain("Feedback triage agent, SAM task 01MTASK, 3 Nov 2026, 09:13 UTC");
   });
 
   it("saves with a 303 back to the note, which says it was saved", async () => {

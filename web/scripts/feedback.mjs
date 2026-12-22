@@ -5,6 +5,12 @@ import { URLSearchParams, fileURLToPath } from "node:url";
 /**
  * Work the student feedback queue from a terminal or an agent session.
  *
+ * In a SAM agent, run it through exec_with_secrets with
+ * oidc.audience "https://tembotechventures.com/feedback-triage": SAM injects a
+ * short-lived SAM_OIDC_TOKEN, which the CLI exchanges for a grant on the
+ * feedback routes and revokes when the command ends (src/lib/sam-agent/README.md).
+ * Otherwise, or as a fallback when that exchange fails:
+ *
  *   export TTV_FEEDBACK_TOKEN=ttv_pat_…      # admin PAT; read/write to update
  *                                            # (falls back to TTV_PERSONAL_ACCESS_TOKEN)
  *   node scripts/feedback.mjs list [--status=open|all|NEW,IN_PROGRESS] [--kind=BUG] [--limit=50] [--json]
@@ -37,6 +43,8 @@ import { URLSearchParams, fileURLToPath } from "node:url";
 
 export const DEFAULT_BASE_URL = "https://tembotechventures.com";
 const TOKEN_PATTERN = /^ttv_pat_[a-f0-9]{64}$/;
+const SAM_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const GRANT_PATH = "/api/sam-agent/grant";
 /** Each command's positional arguments, options, and required options. */
 const COMMANDS = {
   list: { args: [], options: ["status", "kind", "limit", "json", "untriaged", "theme"] },
@@ -114,14 +122,25 @@ export function parseFeedbackCliArgs(argv) {
  */
 const TOKEN_VARIABLES = ["TTV_FEEDBACK_TOKEN", "TTV_PERSONAL_ACCESS_TOKEN"];
 
+/**
+ * The credentials to try, in order: a SAM OIDC token (exchanged for a grant),
+ * then a personal access token. Either alone is enough. A value that isn't
+ * one (such as a SAM secret placeholder) counts as absent while the other is
+ * usable, and is explained when neither is.
+ */
 export function resolveConfig(env) {
+  const rawSamToken = env.SAM_OIDC_TOKEN?.trim() ?? "";
+  const samToken = SAM_TOKEN_PATTERN.test(rawSamToken) ? rawSamToken : null;
   const name = TOKEN_VARIABLES.find((variable) => env[variable]?.trim());
-  const token = name ? env[name].trim() : "";
-  if (!TOKEN_PATTERN.test(token)) {
+  const rawToken = name ? env[name].trim() : "";
+  const token = TOKEN_PATTERN.test(rawToken) ? rawToken : null;
+  if (!samToken && !token) {
     throw new FeedbackCliError(
       name
         ? `${name} is not an admin personal access token (ttv_pat_…). In a SAM workspace, run this through exec_with_secrets so the real value is injected.`
-        : `Set ${TOKEN_VARIABLES.join(" or ")} to an admin personal access token (ttv_pat_…).`
+        : rawSamToken
+          ? "SAM_OIDC_TOKEN is not a SAM OIDC token. Run this through exec_with_secrets with an oidc.audience so SAM injects a real one."
+          : `Run this through SAM's exec_with_secrets with oidc.audience "<site>/feedback-triage", or set ${TOKEN_VARIABLES.join(" or ")} to an admin personal access token (ttv_pat_…).`
     );
   }
   const baseUrl = new URL(env.TTV_BASE_URL?.trim() || DEFAULT_BASE_URL);
@@ -129,7 +148,7 @@ export function resolveConfig(env) {
   if (baseUrl.protocol !== "https:" && !local) {
     throw new FeedbackCliError("TTV_BASE_URL must use HTTPS so the token is not sent in clear.");
   }
-  return { token, baseUrl: baseUrl.origin };
+  return { samToken, token, baseUrl: baseUrl.origin };
 }
 
 /** Turns a parsed command into the API call it makes. */
@@ -252,6 +271,9 @@ const EXTENSIONS = {
 async function call(fetchImpl, config, request) {
   const response = await fetchImpl(new URL(request.path, config.baseUrl), {
     method: request.method,
+    // A redirect means the credential was not accepted (a dead token used to
+    // land on the sign-in page and read as HTML); never follow it.
+    redirect: "manual",
     headers: {
       Authorization: `Bearer ${config.token}`,
       Accept: "application/json",
@@ -265,6 +287,11 @@ async function call(fetchImpl, config, request) {
     body = JSON.parse(text);
   } catch {
     body = { error: text.slice(0, 300) };
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new FeedbackCliError(
+      `${request.method} ${request.path} failed (${response.status}): the site sent the request to sign in, so the credential was not accepted.`
+    );
   }
   if (!response.ok) {
     const reason = body?.error ?? `HTTP ${response.status}`;
@@ -282,6 +309,7 @@ export async function downloadAttachments(fetchImpl, config, feedback, directory
       throw new FeedbackCliError(`Refusing to send the token to ${attachment.url}.`);
     }
     const response = await fetchImpl(attachment.url, {
+      redirect: "manual",
       headers: { Authorization: `Bearer ${config.token}` },
     });
     if (!response.ok) {
@@ -297,12 +325,81 @@ export async function downloadAttachments(fetchImpl, config, feedback, directory
   return saved;
 }
 
+/** A grant the site could not give: `unavailable` when it isn't switched on or wasn't reached. */
+class GrantUnavailableError extends FeedbackCliError {}
+
+/**
+ * Spends the SAM token on a grant for this one command. A 404 (grants not
+ * configured on this site) or a failed request is `GrantUnavailableError`;
+ * a refusal (401, 403, 429) is a plain FeedbackCliError with the server's reason.
+ */
+async function exchangeSamToken(fetchImpl, { samToken, baseUrl }) {
+  let response;
+  try {
+    response = await fetchImpl(new URL(GRANT_PATH, baseUrl), {
+      method: "POST",
+      redirect: "manual",
+      headers: { Authorization: `Bearer ${samToken}`, Accept: "application/json" },
+    });
+  } catch {
+    throw new GrantUnavailableError(`SAM agent grant unavailable: could not reach ${baseUrl}`);
+  }
+  const body = await response.json().catch(() => ({}));
+  if (response.status === 201 && typeof body?.grant === "string") return body.grant;
+  const reason = `(${response.status}): ${body?.error ?? "no reason given"}`;
+  if (response.status === 404) throw new GrantUnavailableError(`SAM agent grant unavailable ${reason}`);
+  throw new FeedbackCliError(`SAM agent grant refused ${reason}`);
+}
+
+/**
+ * The credential for this command: a SAM agent grant when SAM gave us a token,
+ * else the personal access token. Only when grants are unavailable here (not
+ * switched on, or the site unreachable) and a PAT is there too does the PAT
+ * stand in, with the reason on stderr. A refusal is final: falling back then
+ * would let any holder of the PAT step around the grant's allow-list.
+ */
+async function credential(fetchImpl, config, warn) {
+  if (config.samToken) {
+    try {
+      return { token: await exchangeSamToken(fetchImpl, config), grant: true };
+    } catch (error) {
+      if (!config.token || !(error instanceof GrantUnavailableError)) throw error;
+      warn(`Using the personal access token instead. ${error.message}`);
+    }
+  }
+  return { token: config.token, grant: false };
+}
+
+/** Ends the grant as soon as the command is done; it would expire within minutes anyway. */
+async function revokeGrant(fetchImpl, config, warn) {
+  try {
+    const response = await fetchImpl(new URL(GRANT_PATH, config.baseUrl), {
+      method: "DELETE",
+      redirect: "manual",
+      headers: { Authorization: `Bearer ${config.token}` },
+    });
+    if (!response.ok) warn(`Could not revoke the SAM agent grant (${response.status}); it expires within minutes.`);
+  } catch {
+    warn("Could not revoke the SAM agent grant; it expires within minutes.");
+  }
+}
+
 export async function runFeedbackCli(
   argv,
-  { env = process.env, fetchImpl = fetch, log = console.log, write = writeFile } = {}
+  { env = process.env, fetchImpl = fetch, log = console.log, warn = console.error, write = writeFile } = {}
 ) {
   const parsed = parseFeedbackCliArgs(argv);
-  const config = resolveConfig(env);
+  const settings = resolveConfig(env);
+  const { token, grant } = await credential(fetchImpl, settings, warn);
+  const config = { token, baseUrl: settings.baseUrl };
+  try {
+    return await runCommand(parsed, config, { fetchImpl, log, write });
+  } finally {
+    if (grant) await revokeGrant(fetchImpl, config, warn);
+  }
+}
+
+async function runCommand(parsed, config, { fetchImpl, log, write }) {
   const body = await call(fetchImpl, config, buildFeedbackRequest(parsed));
 
   if (parsed.command === "list" && parsed.options.json !== true) {

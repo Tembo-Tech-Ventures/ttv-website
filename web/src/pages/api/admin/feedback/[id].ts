@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { env } from "cloudflare:workers";
 import { parseFeedbackUpdate, toFeedbackJson } from "@/lib/feedback/api";
 import { FeedbackValidationError } from "@/lib/feedback/model";
+import { feedbackStaff } from "@/lib/feedback/staff";
 import { getFeedback, updateFeedback } from "@/lib/feedback/store";
 
 function json(body: unknown, status = 200): Response {
@@ -12,7 +13,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 export const GET: APIRoute = async ({ params, url, locals }) => {
-  if (!locals.isAdmin) return json({ error: "Forbidden" }, 403);
+  if (!feedbackStaff(locals, "read")) return json({ error: "Forbidden" }, 403);
 
   const feedback = await getFeedback(env.DB, params.id ?? "");
   if (!feedback) return json({ error: "Feedback not found." }, 404);
@@ -21,12 +22,14 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
 
 /**
  * Updates status, the reply the student sees, the internal note, or the link
- * to the fix. Middleware has already required admin:write for tokens and a
- * same-origin request for browsers. Pass `expectedStatus` to claim an item
+ * to the fix. Middleware has already required admin:write for tokens, a
+ * feedback-triage route for SAM agent grants, and a same-origin request for
+ * browsers. Pass `expectedStatus` to claim an item
  * only if nobody else has.
  */
 export const PATCH: APIRoute = async ({ params, request, url, locals }) => {
-  if (!locals.isAdmin || !locals.user) return json({ error: "Forbidden" }, 403);
+  const actor = feedbackStaff(locals, "write");
+  if (!actor) return json({ error: "Forbidden" }, 403);
 
   let body: unknown;
   try {
@@ -46,7 +49,7 @@ export const PATCH: APIRoute = async ({ params, request, url, locals }) => {
   }
 
   const result = await updateFeedback(env.DB, params.id ?? "", update.patch, {
-    actorId: locals.user.id,
+    actor,
     expectedStatus: update.expectedStatus,
   });
   if (result.outcome === "not-found") {

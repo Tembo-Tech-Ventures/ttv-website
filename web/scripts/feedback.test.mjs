@@ -10,6 +10,8 @@ import {
 } from "./feedback.mjs";
 
 const TOKEN = `ttv_pat_${"a".repeat(64)}`;
+const SAM_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
+const GRANT = `ttv_sag_${"c".repeat(64)}`;
 const ITEM = {
   id: "fb1",
   kind: "BUG",
@@ -54,7 +56,7 @@ describe("parseFeedbackCliArgs", () => {
 describe("resolveConfig", () => {
   it("requires a well-formed PAT and HTTPS outside localhost", () => {
     expect(() => resolveConfig({})).toThrow(
-      "Set TTV_FEEDBACK_TOKEN or TTV_PERSONAL_ACCESS_TOKEN to an admin personal access token"
+      /exec_with_secrets with oidc.audience "<site>\/feedback-triage", or set TTV_FEEDBACK_TOKEN or TTV_PERSONAL_ACCESS_TOKEN to an admin personal access token/
     );
     expect(() => resolveConfig({ TTV_FEEDBACK_TOKEN: "ttv_pat_short" })).toThrow(
       /TTV_FEEDBACK_TOKEN is not an admin personal access token/
@@ -63,6 +65,7 @@ describe("resolveConfig", () => {
       resolveConfig({ TTV_FEEDBACK_TOKEN: TOKEN, TTV_BASE_URL: "http://staging.example" })
     ).toThrow(/HTTPS/);
     expect(resolveConfig({ TTV_FEEDBACK_TOKEN: TOKEN })).toEqual({
+      samToken: null,
       token: TOKEN,
       baseUrl: "https://tembotechventures.com",
     });
@@ -84,6 +87,23 @@ describe("token selection", () => {
     expect(() =>
       resolveConfig({ TTV_PERSONAL_ACCESS_TOKEN: "__SAM_SECRET_PLACEHOLDER__" })
     ).toThrow(/TTV_PERSONAL_ACCESS_TOKEN is not .* exec_with_secrets/);
+  });
+});
+
+describe("SAM OIDC credentials", () => {
+  it("takes SAM's token alone, or with a PAT to fall back on", () => {
+    expect(resolveConfig({ SAM_OIDC_TOKEN: SAM_TOKEN })).toEqual({
+      samToken: SAM_TOKEN,
+      token: null,
+      baseUrl: "https://tembotechventures.com",
+    });
+    expect(resolveConfig({ SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: TOKEN })).toMatchObject({ samToken: SAM_TOKEN, token: TOKEN });
+  });
+
+  it("ignores a placeholder PAT while SAM's token is usable, and the reverse", () => {
+    expect(resolveConfig({ SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: "__SAM_SECRET_REQUIRED__" }).token).toBeNull();
+    expect(resolveConfig({ SAM_OIDC_TOKEN: "__SAM_SECRET_REQUIRED__", TTV_FEEDBACK_TOKEN: TOKEN })).toMatchObject({ samToken: null, token: TOKEN });
+    expect(() => resolveConfig({ SAM_OIDC_TOKEN: "__SAM_SECRET_REQUIRED__" })).toThrow(/SAM_OIDC_TOKEN is not a SAM OIDC token/);
   });
 });
 
@@ -264,5 +284,89 @@ describe("runFeedbackCli", () => {
 
     await runFeedbackCli(["list", "--json"], { env: { TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log });
     expect(JSON.parse(log.mock.calls[1][0]).items[0].id).toBe("fb1");
+  });
+});
+
+describe("runFeedbackCli with a SAM OIDC token", () => {
+  const LIST = { counts: { NEW: 1 }, items: [ITEM] };
+  const granted = () => jsonResponse({ grant: GRANT, grantId: "g1", purpose: "feedback-triage" }, 201);
+
+  it("exchanges the token once, uses the grant, revokes it, and never prints either", async () => {
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (url.toString().endsWith("/api/sam-agent/grant")) return init.method === "POST" ? granted() : jsonResponse({ revoked: true });
+      return jsonResponse(LIST);
+    });
+    const log = vi.fn();
+    const warn = vi.fn();
+    await runFeedbackCli(["list", "--json"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN }, fetchImpl, log, warn });
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [init.method ?? "GET", url.toString(), init.headers.Authorization])).toEqual([
+      ["POST", "https://tembotechventures.com/api/sam-agent/grant", `Bearer ${SAM_TOKEN}`],
+      ["GET", "https://tembotechventures.com/api/admin/feedback", `Bearer ${GRANT}`],
+      ["DELETE", "https://tembotechventures.com/api/sam-agent/grant", `Bearer ${GRANT}`],
+    ]);
+    const printed = JSON.stringify([...log.mock.calls, ...warn.mock.calls]);
+    expect(printed).not.toContain(SAM_TOKEN);
+    expect(printed).not.toContain(GRANT);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("revokes the grant even when the command fails", async () => {
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (url.toString().endsWith("/api/sam-agent/grant")) return init.method === "POST" ? granted() : jsonResponse({ revoked: true });
+      return jsonResponse({ error: "Feedback not found." }, 404);
+    });
+    await expect(
+      runFeedbackCli(["show", "nope"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN }, fetchImpl, log: vi.fn(), warn: vi.fn() })
+    ).rejects.toThrow(/404/);
+    expect(fetchImpl.mock.calls.at(-1)[1].method).toBe("DELETE");
+  });
+
+  it("falls back to the PAT when the exchange is refused, and says why", async () => {
+    const fetchImpl = vi.fn(async (url) =>
+      url.toString().endsWith("/api/sam-agent/grant") ? jsonResponse({ error: "Not found." }, 404) : jsonResponse(LIST)
+    );
+    const warn = vi.fn();
+    await runFeedbackCli(["list", "--json"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log: vi.fn(), warn });
+    expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith("Using the personal access token instead. SAM agent grant unavailable (404): Not found.");
+  });
+
+  it("falls back when the site can't be reached for the exchange", async () => {
+    const fetchImpl = vi.fn(async (url) => {
+      if (url.toString().endsWith("/api/sam-agent/grant")) throw new TypeError("fetch failed");
+      return jsonResponse(LIST);
+    });
+    const warn = vi.fn();
+    await runFeedbackCli(["list", "--json"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log: vi.fn(), warn });
+    expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(warn.mock.calls[0][0]).toMatch(/SAM agent grant unavailable: could not reach/);
+  });
+
+  it.each([401, 403, 429])("never falls back on a %i refusal, so a PAT can't step around the allow-list", async (status) => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: "Refused." }, status));
+    await expect(
+      runFeedbackCli(["list"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log: vi.fn(), warn: vi.fn() })
+    ).rejects.toThrow(`SAM agent grant refused (${status}): Refused.`);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails with the server's reason when there is no PAT to fall back on", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: "This SAM project, user or agent profile may not use feedback-triage." }, 403));
+    await expect(
+      runFeedbackCli(["list"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN }, fetchImpl, log: vi.fn(), warn: vi.fn() })
+    ).rejects.toThrow("SAM agent grant refused (403): This SAM project, user or agent profile may not use feedback-triage.");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a credential the site doesn't accept", () => {
+  it("fails on the redirect to sign-in instead of following it to an HTML page", async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 302, headers: { location: "/auth/login" } }));
+    await expect(
+      runFeedbackCli(["list"], { env: { TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log: vi.fn() })
+    ).rejects.toThrow("GET /api/admin/feedback failed (302): the site sent the request to sign in, so the credential was not accepted.");
+    expect(fetchImpl.mock.calls[0][1].redirect).toBe("manual");
   });
 });

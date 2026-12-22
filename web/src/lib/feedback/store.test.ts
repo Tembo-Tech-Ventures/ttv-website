@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ADMIN,
+  insertAgentGrant,
   JPEG_BYTES,
   OTHER_STUDENT,
   PNG_BYTES,
@@ -11,6 +12,7 @@ import {
 } from "@/test/feedback-db";
 import { readMigration } from "@/test/sqlite-d1";
 import { FeedbackValidationError, MAX_FEEDBACK_PER_DAY } from "./model";
+import { userActor } from "./staff";
 import {
   countFeedbackByStatus,
   getFeedback,
@@ -251,6 +253,29 @@ describe("listing and updating", () => {
     expect(mine.map((item) => item.message)).toEqual(["second"]);
   });
 
+  it("records a SAM agent grant's change as the agent's, and a later admin's as the admin's", async () => {
+    const setup = await seeded();
+    insertAgentGrant(setup.database, "grant-1");
+    const agent = await updateFeedback(setup.db, "id-1", { status: "IN_PROGRESS" }, {
+      actor: { userId: null, agentGrantId: "grant-1" },
+      expectedStatus: "NEW",
+    });
+    expect(agent).toMatchObject({
+      outcome: "updated",
+      feedback: {
+        handledBy: null,
+        handledByAgent: { grantId: "grant-1", purpose: "feedback-triage", samTaskId: "triage-task-1" },
+      },
+    });
+
+    const admin = await updateFeedback(setup.db, "id-1", { status: "RESOLVED" }, { actor: userActor(ADMIN.id) });
+    expect(admin).toMatchObject({
+      feedback: { handledBy: { id: ADMIN.id, name: ADMIN.name }, handledByAgent: null },
+    });
+    expect(setup.database.prepare(`SELECT "handledByAgentGrantId" FROM "feedback" WHERE "id" = 'id-1'`).get())
+      .toEqual({ handledByAgentGrantId: null });
+  });
+
   it("records who handled an item and when it closed", async () => {
     const setup = await seeded();
     const later = new Date(NOW.getTime() + 60 * 60_000);
@@ -264,7 +289,7 @@ describe("listing and updating", () => {
         resolutionUrl: "https://github.com/o/r/pull/9",
         adminNote: "Root cause: stale form token",
       },
-      { actorId: ADMIN.id, now: later }
+      { actor: userActor(ADMIN.id), now: later }
     );
     expect(resolved).toMatchObject({
       outcome: "updated",
@@ -284,7 +309,7 @@ describe("listing and updating", () => {
       setup.db,
       "id-1",
       { status: "DECLINED", response: null },
-      { actorId: ADMIN.id, now: new Date(later.getTime() + 60_000) }
+      { actor: userActor(ADMIN.id), now: new Date(later.getTime() + 60_000) }
     );
     expect(edited).toMatchObject({
       feedback: { status: "DECLINED", response: null, resolvedAt: later },
@@ -295,7 +320,7 @@ describe("listing and updating", () => {
       setup.db,
       "id-1",
       { status: "IN_PROGRESS" },
-      { actorId: ADMIN.id }
+      { actor: userActor(ADMIN.id) }
     );
     expect(reopened).toMatchObject({
       feedback: { status: "IN_PROGRESS", resolvedAt: null, adminNote: "Root cause: stale form token" },
@@ -309,7 +334,7 @@ describe("listing and updating", () => {
         setup.db,
         "id-1",
         { status: "IN_PROGRESS" },
-        { actorId: ADMIN.id, expectedStatus: "NEW" }
+        { actor: userActor(ADMIN.id), expectedStatus: "NEW" }
       );
 
     expect((await claim()).outcome).toBe("updated");
@@ -318,14 +343,14 @@ describe("listing and updating", () => {
       feedback: { status: "IN_PROGRESS" },
     });
     expect(
-      (await updateFeedback(setup.db, "missing", { status: "NEW" }, { actorId: ADMIN.id }))
+      (await updateFeedback(setup.db, "missing", { status: "NEW" }, { actor: userActor(ADMIN.id) }))
         .outcome
     ).toBe("not-found");
   });
 
   it("counts by status", async () => {
     const setup = await seeded();
-    await updateFeedback(setup.db, "id-1", { status: "RESOLVED" }, { actorId: ADMIN.id });
+    await updateFeedback(setup.db, "id-1", { status: "RESOLVED" }, { actor: userActor(ADMIN.id) });
     expect(await countFeedbackByStatus(setup.db)).toEqual({
       NEW: 2,
       IN_PROGRESS: 0,
@@ -347,7 +372,7 @@ describe("listing and updating", () => {
 
   it("deletes a student's feedback with their account and keeps it when a handler leaves", async () => {
     const setup = await seeded();
-    await updateFeedback(setup.db, "id-4", { status: "RESOLVED" }, { actorId: ADMIN.id });
+    await updateFeedback(setup.db, "id-4", { status: "RESOLVED" }, { actor: userActor(ADMIN.id) });
 
     setup.database.exec(`DELETE FROM "user" WHERE "id" = '${ADMIN.id}'`);
     expect((await getFeedback(setup.db, "id-4"))?.handledBy).toBeNull();
@@ -437,7 +462,7 @@ describe("dropped D1 connections", () => {
       setup.db,
       "id-1",
       { status: "IN_PROGRESS" },
-      { actorId: ADMIN.id, expectedStatus: "NEW", now: NOW }
+      { actor: userActor(ADMIN.id), expectedStatus: "NEW", now: NOW }
     );
     expect(result).toMatchObject({ outcome: "updated", feedback: { status: "IN_PROGRESS" } });
 
@@ -448,9 +473,26 @@ describe("dropped D1 connections", () => {
           setup.db,
           "id-1",
           { status: "IN_PROGRESS" },
-          { actorId: OTHER_STUDENT.id, expectedStatus: "NEW" }
+          { actor: userActor(OTHER_STUDENT.id), expectedStatus: "NEW" }
         )
       ).outcome
     ).toBe("conflict");
+  });
+
+  it("reports an agent's claim whose first attempt landed as claimed, and another grant's as taken", async () => {
+    const setup = createFeedbackTestDb();
+    insertAgentGrant(setup.database, "grant-1");
+    insertAgentGrant(setup.database, "grant-2");
+    await submit(setup, createMemoryBucket(), form({ message: "hi" }));
+    dropOnce(setup.db, "update", { afterCommit: true });
+
+    const claim = (agentGrantId: string) =>
+      updateFeedback(setup.db, "id-1", { status: "IN_PROGRESS" }, {
+        actor: { userId: null, agentGrantId },
+        expectedStatus: "NEW",
+        now: NOW,
+      });
+    expect((await claim("grant-1")).outcome).toBe("updated");
+    expect((await claim("grant-2")).outcome).toBe("conflict");
   });
 });

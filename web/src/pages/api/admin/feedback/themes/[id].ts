@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { env } from "cloudflare:workers";
 import { FeedbackValidationError } from "@/lib/feedback/model";
 import { parseThemeUpdate, toThemeJson } from "@/lib/feedback/theme-api";
+import { feedbackStaff } from "@/lib/feedback/staff";
 import { getTheme, listThemeNoteIds, updateTheme } from "@/lib/feedback/theme-store";
 
 function json(body: unknown, status = 200): Response {
@@ -9,7 +10,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 export const GET: APIRoute = async ({ params, url, locals }) => {
-  if (!locals.isAdmin) return json({ error: "Forbidden" }, 403);
+  if (!feedbackStaff(locals, "read")) return json({ error: "Forbidden" }, 403);
   const theme = await getTheme(env.DB, params.id ?? "");
   if (!theme) return json({ error: "Theme not found." }, 404);
   return json({
@@ -23,7 +24,8 @@ export const GET: APIRoute = async ({ params, url, locals }) => {
  * with `studentMessage` as the reply and the PR (or issue) as the link.
  */
 export const PATCH: APIRoute = async ({ params, request, url, locals }) => {
-  if (!locals.isAdmin || !locals.user) return json({ error: "Forbidden" }, 403);
+  const actor = feedbackStaff(locals, "write");
+  if (!actor) return json({ error: "Forbidden" }, 403);
   let update;
   try {
     update = parseThemeUpdate(await request.json().catch(() => null));
@@ -32,7 +34,7 @@ export const PATCH: APIRoute = async ({ params, request, url, locals }) => {
     throw error;
   }
   const theme = await updateTheme(env.DB, params.id ?? "", update.patch, {
-    actorId: locals.user.id,
+    actor,
     studentMessage: update.studentMessage,
   });
   if (!theme) return json({ error: "Theme not found." }, 404);

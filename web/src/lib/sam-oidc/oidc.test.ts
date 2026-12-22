@@ -29,6 +29,8 @@ describe("verifySamToken", () => {
       workspaceId: "workspace-1",
       agentSessionId: "agent-session-1",
       chatSessionId: "chat-1",
+      agentProfileId: "profile-1",
+      triggeredBy: "user",
     });
   });
 

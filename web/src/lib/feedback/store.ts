@@ -1,4 +1,5 @@
 import { retryTransientD1 } from "@/lib/db/d1-errors";
+import type { FeedbackActor } from "./staff";
 import type { FeedbackThemeStatus } from "./themes";
 import {
   isClosedFeedbackStatus,
@@ -32,6 +33,8 @@ export interface FeedbackRecord {
   resolutionUrl: string | null;
   user: { id: string; name: string; email: string };
   handledBy: { id: string; name: string } | null;
+  /** Set instead of handledBy when a SAM agent grant made the last change (src/lib/sam-agent). */
+  handledByAgent: { grantId: string; purpose: string; samTaskId: string | null } | null;
   /** Personal content: never on a theme, never summarised publicly. */
   sensitive: boolean;
   theme: FeedbackNoteTheme | null;
@@ -94,6 +97,9 @@ interface FeedbackRow {
   userEmail: string;
   handledById: string | null;
   handledByName: string | null;
+  handledByAgentGrantId: string | null;
+  handledByAgentPurpose: string | null;
+  handledByAgentTaskId: string | null;
   sensitive: number;
   themeId: string | null;
   themeTitle: string | null;
@@ -115,6 +121,8 @@ const FEEDBACK_SELECT = `
          f."resolutionUrl", f."createdAt", f."updatedAt", f."resolvedAt",
          u."id" AS "userId", u."name" AS "userName", u."email" AS "userEmail",
          h."id" AS "handledById", h."name" AS "handledByName",
+         f."handledByAgentGrantId", g."purpose" AS "handledByAgentPurpose",
+         g."samTaskId" AS "handledByAgentTaskId",
          f."sensitive", f."themeId", t."title" AS "themeTitle",
          t."status" AS "themeStatus", t."issueUrl" AS "themeIssueUrl",
          (SELECT COUNT(DISTINCT x."userId") FROM "feedback" x
@@ -122,6 +130,7 @@ const FEEDBACK_SELECT = `
   FROM "feedback" f
   JOIN "user" u ON u."id" = f."userId"
   LEFT JOIN "user" h ON h."id" = f."handledById"
+  LEFT JOIN "sam_agent_grant" g ON g."id" = f."handledByAgentGrantId"
   LEFT JOIN "feedback_theme" t ON t."id" = f."themeId"`;
 
 function toSeconds(date: Date): number {
@@ -149,6 +158,14 @@ function toRecord(row: FeedbackRow, attachments: AttachmentRow[]): FeedbackRecor
     handledBy:
       row.handledById && row.handledByName
         ? { id: row.handledById, name: row.handledByName }
+        : null,
+    handledByAgent:
+      row.handledByAgentGrantId && row.handledByAgentPurpose
+        ? {
+            grantId: row.handledByAgentGrantId,
+            purpose: row.handledByAgentPurpose,
+            samTaskId: row.handledByAgentTaskId,
+          }
         : null,
     sensitive: Boolean(row.sensitive),
     theme:
@@ -431,9 +448,9 @@ async function validateThemeChange(
 }
 
 /** The SET clause for a note update. Only fields present in the patch change. */
-function buildAssignments(patch: FeedbackPatch, actorId: string, nowSeconds: number) {
-  const assignments = [`"handledById" = ?`, `"updatedAt" = ?`];
-  const bindings: unknown[] = [actorId, nowSeconds];
+function buildAssignments(patch: FeedbackPatch, actor: FeedbackActor, nowSeconds: number) {
+  const assignments = [`"handledById" = ?`, `"handledByAgentGrantId" = ?`, `"updatedAt" = ?`];
+  const bindings: unknown[] = [actor.userId, actor.agentGrantId, nowSeconds];
 
   if (patch.sensitive !== undefined) {
     assignments.push(`"sensitive" = ?`);
@@ -477,16 +494,16 @@ export async function updateFeedback(
   id: string,
   patch: FeedbackPatch,
   {
-    actorId,
+    actor,
     expectedStatus,
     now = new Date(),
-  }: { actorId: string; expectedStatus?: FeedbackStatus; now?: Date }
+  }: { actor: FeedbackActor; expectedStatus?: FeedbackStatus; now?: Date }
 ): Promise<UpdateFeedbackResult> {
   const invalid = await validateThemeChange(db, id, patch);
   if (invalid) return { outcome: "invalid", message: invalid };
 
   const nowSeconds = toSeconds(now);
-  const { assignments, bindings } = buildAssignments(patch, actorId, nowSeconds);
+  const { assignments, bindings } = buildAssignments(patch, actor, nowSeconds);
 
   const conditions = [`"id" = ?`];
   bindings.push(id);
@@ -513,7 +530,8 @@ export async function updateFeedback(
     // earlier success; it carries this actor and this exact timestamp.
     const ownEarlierWrite =
       attempts > 1 &&
-      feedback.handledBy?.id === actorId &&
+      (feedback.handledBy?.id ?? null) === actor.userId &&
+      (feedback.handledByAgent?.grantId ?? null) === actor.agentGrantId &&
       toSeconds(feedback.updatedAt) === nowSeconds &&
       (patch.status === undefined || feedback.status === patch.status);
     if (!ownEarlierWrite) return { outcome: "conflict", feedback };

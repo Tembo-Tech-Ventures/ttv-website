@@ -1,6 +1,7 @@
 import { createId } from "@paralleldrive/cuid2";
 import { retryTransientD1 } from "@/lib/db/d1-errors";
 import type { FeedbackKind } from "./model";
+import type { FeedbackActor } from "./staff";
 import {
   THEME_AGREEMENT_WINDOW_DAYS,
   isClosedThemeStatus,
@@ -172,7 +173,7 @@ export async function createTheme(
 }
 
 export interface ThemeUpdateOptions {
-  actorId: string;
+  actor: FeedbackActor;
   /**
    * Written to every open note on the theme when it ships or is declined, so
    * each student gets an answer in the same step.
@@ -189,7 +190,7 @@ export async function updateTheme(
   db: D1Database,
   id: string,
   patch: FeedbackThemePatch,
-  { actorId, studentMessage = null, now = new Date() }: ThemeUpdateOptions
+  { actor, studentMessage = null, now = new Date() }: ThemeUpdateOptions
 ): Promise<FeedbackThemeRecord | null> {
   const existing = await getTheme(db, id, now);
   if (!existing) return null;
@@ -231,6 +232,7 @@ export async function updateTheme(
         .prepare(
           `UPDATE "feedback"
            SET "status" = ?, "resolvedAt" = ?, "updatedAt" = ?, "handledById" = ?,
+               "handledByAgentGrantId" = ?,
                "response" = COALESCE(?, "response"),
                "resolutionUrl" = COALESCE("resolutionUrl", ?)
            WHERE "themeId" = ? AND "sensitive" = 0
@@ -240,7 +242,8 @@ export async function updateTheme(
           nextStatus === "SHIPPED" ? "RESOLVED" : "DECLINED",
           nowSeconds,
           nowSeconds,
-          actorId,
+          actor.userId,
+          actor.agentGrantId,
           studentMessage,
           link,
           id

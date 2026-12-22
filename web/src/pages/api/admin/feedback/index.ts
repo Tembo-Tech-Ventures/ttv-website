@@ -7,6 +7,7 @@ import {
   parseFeedbackStatusFilter,
   type FeedbackKind,
 } from "@/lib/feedback/model";
+import { feedbackStaff } from "@/lib/feedback/staff";
 import { countFeedbackByStatus, listFeedback } from "@/lib/feedback/store";
 
 function json(body: unknown, status = 200): Response {
@@ -17,14 +18,14 @@ function json(body: unknown, status = 200): Response {
 }
 
 /**
- * Lists feedback for admins and for agents holding an admin personal access
- * token. `?status=` takes `open` (default), `all`, or a comma list such as
+ * Lists feedback for admins, agents holding an admin personal access token,
+ * and feedback-triage SAM agent grants (src/lib/sam-agent/README.md). `?status=` takes `open` (default), `all`, or a comma list such as
  * `NEW,IN_PROGRESS`; `?kind=BUG` narrows by kind; `?untriaged=1` keeps notes
  * with no theme that are not sensitive; `?themeId=` lists one theme's notes;
  * `?limit=` caps at 200.
  */
 export const GET: APIRoute = async ({ url, locals }) => {
-  if (!locals.isAdmin) return json({ error: "Forbidden" }, 403);
+  if (!feedbackStaff(locals, "read")) return json({ error: "Forbidden" }, 403);
 
   let statuses;
   try {

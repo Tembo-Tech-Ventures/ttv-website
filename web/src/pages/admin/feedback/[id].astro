@@ -7,6 +7,7 @@ import {
 } from "@/components/platform/ui";
 import { env } from "cloudflare:workers";
 import { getFeedback, updateFeedback } from "@/lib/feedback/store";
+import { feedbackHandlerLabel, userActor } from "@/lib/feedback/staff";
 import {
   feedbackAttachmentPath,
   feedbackUpdateFromForm,
@@ -42,7 +43,7 @@ if (Astro.request.method === "POST") {
   try {
     const update = feedbackUpdateFromForm(form);
     const result = await updateFeedback(env.DB, id, update.patch, {
-      actorId: Astro.locals.user!.id,
+      actor: userActor(Astro.locals.user!.id),
     });
     if (result.outcome === "not-found") return Astro.redirect(FEEDBACK_PATH, 303);
     if (result.outcome === "invalid") throw new FeedbackValidationError(result.message);
@@ -68,6 +69,7 @@ const [feedback, openThemes, spaces] = await Promise.all([
 if (!feedback) return Astro.redirect(FEEDBACK_PATH, 303);
 
 const { context } = feedback;
+const handler = feedbackHandlerLabel(feedback);
 // Keep a closed theme selectable so saving the form never detaches it silently.
 const themeOptions =
   feedback.theme && !openThemes.some((theme) => theme.id === feedback.theme?.id)
@@ -110,9 +112,7 @@ const facts = [
   ["App version", feedback.appVersion ?? "—"],
   [
     "Last handled",
-    feedback.handledBy
-      ? `${feedback.handledBy.name}, ${formatDateTime(feedback.updatedAt)}`
-      : "—",
+    handler ? `${handler}, ${formatDateTime(feedback.updatedAt)}` : "—",
   ],
 ] as const;
 const SECTION = "mb-3 font-body text-lg font-bold text-ink-primary";
