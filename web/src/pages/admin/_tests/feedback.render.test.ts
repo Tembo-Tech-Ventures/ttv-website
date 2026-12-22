@@ -19,7 +19,7 @@ function note(id: string, overrides: Partial<FeedbackRecord> = {}): FeedbackReco
   return {
     id, kind: "BUG", status: "NEW", message: "The session link opens a blank page.", pageUrl: "https://ttv.invalid/dashboard/cohort/sessions",
     pageTitle: null, context: sanitizeFeedbackContext({}), appVersion: null, response: null, adminNote: null, resolutionUrl: null,
-    user: { id: "synthetic-wanjiku", name: "Wanjiku Mwangi", email: "wanjiku@example.test" }, handledBy: null, sensitive: false,
+    user: { id: "synthetic-wanjiku", name: "Wanjiku Mwangi", email: "wanjiku@example.test" }, handledBy: null, handledByAgent: null, sensitive: false,
     theme: null, createdAt: AT, updatedAt: AT, resolvedAt: null, attachments: [], ...overrides,
   };
 }

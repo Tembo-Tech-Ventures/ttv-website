@@ -565,6 +565,35 @@ export function resolveBetterAuthUrl({
   );
 }
 
+const SAM_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SAM_FEEDBACK_TRIAGE_SETTINGS = ["PROJECT_ID", "USER_IDS", "PROFILE_IDS"];
+
+/**
+ * The feedback-triage SAM agent grant's allow-list (src/lib/sam-agent/README.md), from the deploying
+ * environment's own variables: all three or none, never on an agent preview, and well formed, so a
+ * half-made configuration fails the deploy instead of leaving the grant silently off.
+ */
+export function samFeedbackTriageVars(environment) {
+  const vars = Object.fromEntries(
+    SAM_FEEDBACK_TRIAGE_SETTINGS.map((name) => [`SAM_FEEDBACK_TRIAGE_${name}`, getOptionalEnv(`CLOUDFLARE_SAM_FEEDBACK_TRIAGE_${name}`)])
+  );
+  const set = Object.values(vars).filter(Boolean).length;
+  if (set === 0) return {};
+  if (environment.startsWith("agent-")) {
+    throw new Error("SAM agent grants are never configured on agent previews.");
+  }
+  if (set < SAM_FEEDBACK_TRIAGE_SETTINGS.length) {
+    throw new Error("SAM_FEEDBACK_TRIAGE_PROJECT_ID, SAM_FEEDBACK_TRIAGE_USER_IDS and SAM_FEEDBACK_TRIAGE_PROFILE_IDS must all be set, or none.");
+  }
+  const list = (value) => value.split(",").map((id) => id.trim()).filter(Boolean);
+  const wellFormed = SAM_ID.test(vars.SAM_FEEDBACK_TRIAGE_PROJECT_ID) &&
+    [vars.SAM_FEEDBACK_TRIAGE_USER_IDS, vars.SAM_FEEDBACK_TRIAGE_PROFILE_IDS].every((value) => list(value).length > 0 && list(value).every((id) => SAM_ID.test(id)));
+  if (!wellFormed) {
+    throw new Error("SAM_FEEDBACK_TRIAGE_* must be SAM ids: one project, and comma-separated user and profile ids.");
+  }
+  return vars;
+}
+
 export function createGeneratedWranglerConfig({
   workerName,
   containerAppName,
@@ -599,6 +628,7 @@ export function createGeneratedWranglerConfig({
   if ((samLoginProjectId || samLoginUserIds) && (deployment.environment !== "staging" || primaryDomain !== "staging.tembotechventures.com" || betterAuthUrl !== "https://staging.tembotechventures.com")) {
     throw new Error("SAM login is allowed only on the canonical staging deployment.");
   }
+  const samFeedbackTriage = samFeedbackTriageVars(deployment.environment);
   // Test calls (src/lib/meetings/test-calls.ts) are on in every agent preview by their name alone; on
   // staging only when this is "on", and nowhere else. The Worker ignores it in production regardless.
   const meetingsTestCalls = getOptionalEnv("CLOUDFLARE_MEETINGS_TEST_CALLS") === "on";
@@ -657,6 +687,7 @@ export function createGeneratedWranglerConfig({
       ...(retainedProbeEnabled ? { STAGING_RETAINED_READ_PROBE_ENABLED: "true" } : {}),
       ...(demoEnabled ? { STAGING_DEMO_ENABLED: "true" } : {}),
       ...(samLoginEnabled ? { SAM_LOGIN_PROJECT_ID: samLoginProjectId, SAM_LOGIN_USER_IDS: samLoginUserIds } : {}),
+      ...samFeedbackTriage,
       ...(meetingsTestCalls ? { MEETINGS_TEST_CALLS: "on" } : {}),
       AI_GATEWAY_ACCOUNT_ID: getRequiredEnv("CLOUDFLARE_ACCOUNT_ID"),
       AI_GATEWAY_NAME: aiGatewayName,

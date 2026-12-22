@@ -4,7 +4,7 @@ Every signed-in user gets a **Feedback** button in the bottom-right corner of
 every page. On Ask AI and the post editor it lives in the page's own menu or
 header instead, so it doesn't cover the composer. Everything a student sends
 lands in one queue that people work in `/admin/feedback` and agents work
-through the API with a personal access token.
+through the API, with a SAM agent grant or a personal access token.
 
 ## What a student can send
 
@@ -91,8 +91,44 @@ picker and the sensitive flag.
 
 ## Working the queue as an agent
 
-Agents use an admin **personal access token**, created at
-`/admin/personal-access-tokens`. Tokens last at most 30 days.
+### With a SAM agent grant (no stored secret)
+
+The scheduled feedback-triage agent needs no stored token. It runs each
+command through SAM's `exec_with_secrets` with an OIDC audience. SAM injects a
+short-lived `SAM_OIDC_TOKEN`, and the script:
+
+1. exchanges it once at `POST /api/sam-agent/grant`;
+2. runs the command with the grant;
+3. revokes the grant.
+
+The grant reaches the feedback routes below and nothing else. It never signs
+anyone in. A note it changes shows "Feedback triage agent, SAM task …" as its
+last handler. Only the TTV Feedback Triage agent profile is allowed. Design,
+threat model and setup: `src/lib/sam-agent/README.md`.
+
+```
+exec_with_secrets
+  secretNames: ["TTV_FEEDBACK_TOKEN"]     # the fallback; drop it once the grant has worked in a scheduled run
+  oidc: { audience: "https://tembotechventures.com/feedback-triage" }
+  cwd: <repo>/web
+  command: node scripts/feedback.mjs list --untriaged
+```
+
+Use one `exec_with_secrets` call per command: each SAM token works once and
+lasts about five minutes. If the exchange is refused, the script says why on
+stderr. It then falls back to the personal access token when one is there.
+
+A credential the site doesn't accept now fails with its status. The script no
+longer follows the redirect to `/auth/login`, and the API answers a bad grant
+with a 401 JSON error. Until 2026-12, a dead token came back as an HTML sign-in
+page.
+
+### With a personal access token
+
+People, and agents without a SAM grant, use an admin **personal access
+token**, created at `/admin/personal-access-tokens`. Tokens last at most 30
+days, and every rotation means copying the new value into the SAM secret by
+hand.
 
 The script reads `TTV_FEEDBACK_TOKEN`, falling back to the project's
 `TTV_PERSONAL_ACCESS_TOKEN`. As of 2026-10-20 that project token is
@@ -137,13 +173,15 @@ The script is a thin client over the HTTP API, which you can call directly:
 | GET | `/api/admin/feedback/{id}` | One item |
 | PATCH | `/api/admin/feedback/{id}` | `{ status?, response?, adminNote?, resolutionUrl?, expectedStatus? }`; `null` clears a field. Needs `admin:write` |
 | GET | `/api/feedback/attachments/{id}` | Image bytes; URLs come back absolute in `attachments[].url` |
+| POST, DELETE | `/api/sam-agent/grant` | Exchange `SAM_OIDC_TOKEN` for a grant; revoke the grant (see above) |
 | GET | `/api/admin/feedback?untriaged=1` / `?themeId=` | Unsorted notes / one theme's notes |
 | PATCH | `/api/admin/feedback/{id}` | Also `{ themeId: string \| null, sensitive: boolean }` |
 | GET, POST | `/api/admin/feedback/themes?status=open\|all\|…` | Themes with `stats` and the rules' `assessment`; POST `{ title, kind, summary?, change? }` |
 | GET, PATCH | `/api/admin/feedback/themes/{id}` | GET adds `noteIds`; PATCH `{ status?, title?, summary?, kind?, change?, issueUrl?, prUrl?, decisionNote?, studentMessage? }`. Shipping or declining requires `studentMessage` |
 
 The API leaves out the student's email. Agents get `submittedBy.{id,name}`
-only.
+only. `handledBy` is the admin who last changed a note; `handledByAgent`
+(`{ grantId, purpose, samTaskId }`) is set instead when an agent grant did.
 
 `response` is shown to the student. Write it for them: what changed, or why
 not, without internal jargon. `adminNote` is staff-only; use it for task IDs,

@@ -8,6 +8,10 @@ Production never has it: the Worker variables that switch it on reach only the c
 deployment (`scripts/cloudflare/lib.mjs` refuses them anywhere else), and `samLoginConfig` is off
 unless `DEPLOYMENT_ENVIRONMENT` is `staging`.
 
+For real production API access with no persona, such as the feedback-triage agent working the
+feedback queue, see SAM agent grants (`src/lib/sam-agent/README.md`). Both verify the token with
+`src/lib/sam-oidc/oidc.ts`, but with different audiences, so neither accepts the other's token.
+
 ## Using it (agents)
 
 Each SAM token is good for one login and lives five minutes, so ask SAM for a new one each time:
@@ -86,7 +90,7 @@ request, since every request checks the login against the current configuration.
 
 ## How it works
 
-1. **The token.** `oidc.ts` checks the RS256 signature against SAM's published key set (fixed
+1. **The token.** `src/lib/sam-oidc/oidc.ts` checks the RS256 signature against SAM's published key set (fixed
    issuer `https://api.simple-agent-manager.org/oidc`, cached per isolate, refreshed at most once
    a minute for an unknown key id). It also checks the exact audience (this site's own origin, so a
    token for another site or for production doesn't work here), expiry, a lifetime of ten minutes

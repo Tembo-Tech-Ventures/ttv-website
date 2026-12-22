@@ -1,7 +1,8 @@
 /**
  * Verifies SAM's workload-identity tokens: the short-lived JWT that SAM's `exec_with_secrets`
  * injects as SAM_OIDC_TOKEN when a command asks for an OIDC audience. The issuer and its key set
- * are fixed here, never taken from the token or the request.
+ * are fixed here, never taken from the token or the request. Shared by the staging persona login
+ * (src/lib/sam-login) and production agent grants (src/lib/sam-agent); each passes its own audience.
  */
 export const SAM_OIDC_ISSUER = "https://api.simple-agent-manager.org/oidc";
 export const SAM_OIDC_JWKS_URL = `${SAM_OIDC_ISSUER}/.well-known/jwks.json`;
@@ -34,6 +35,8 @@ export interface SamClaims {
   workspaceId: string | null;
   agentSessionId: string | null;
   chatSessionId: string | null;
+  /** The SAM agent profile the session runs on; SAM also names it in the subject (`…:profile:<id>`). */
+  agentProfileId: string | null;
 }
 
 type Jwk = JsonWebKey & { kid?: string };
@@ -168,5 +171,6 @@ export async function verifySamToken(
     workspaceId: optionalString(claims.workspace_id),
     agentSessionId: optionalString(claims.agent_session_id),
     chatSessionId: optionalString(claims.chat_session_id),
+    agentProfileId: optionalString(claims.agent_profile_id),
   };
 }

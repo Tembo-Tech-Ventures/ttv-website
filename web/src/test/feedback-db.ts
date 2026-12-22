@@ -11,6 +11,8 @@ export function createFeedbackTestDb() {
   database.exec(MINIMAL_AUTH_SCHEMA);
   database.exec(readMigration("0015_student_feedback.sql"));
   database.exec(readMigration("0016_feedback_themes.sql"));
+  // The grant table and feedback.handledByAgentGrantId (src/lib/sam-agent).
+  database.exec(readMigration("0044_sam_agent_grant.sql"));
   const insertUser = database.prepare(
     `INSERT INTO "user" ("id", "name", "email") VALUES (?, ?, ?)`
   );
@@ -55,4 +57,20 @@ export const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16]);
 
 export function imageFile(bytes: Uint8Array, name = "shot.png", type = "image/png") {
   return new File([bytes as BlobPart], name, { type });
+}
+
+/** A feedback-triage SAM agent grant row (src/lib/sam-agent), as an exchange writes it. */
+export function insertAgentGrant(
+  database: ReturnType<typeof createSqliteD1>["database"],
+  id: string,
+  samTaskId: string | null = "triage-task-1"
+) {
+  database
+    .prepare(
+      `INSERT INTO "sam_agent_grant" ("id", "purpose", "jti", "tokenHash", "samProjectId", "samUserId", "samProfileId",
+        "samSubject", "samTaskId", "scopes", "tokenIssuedAt", "createdAt", "expiresAt")
+       VALUES (?, 'feedback-triage', ?, ?, 'project', 'user', 'profile', 'project:project:user:user:profile:profile', ?,
+        '["admin:read","admin:write"]', 1, 1, 301)`
+    )
+    .run(id, `jti-${id}`, `hash-${id}`, samTaskId);
 }

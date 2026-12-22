@@ -105,6 +105,10 @@ jobs:
       # SAM login (web/src/lib/sam-login/README.md): the staging environment's own variables, never any other environment's.
       CLOUDFLARE_SAM_LOGIN_PROJECT_ID: ${{ inputs.environment_name == 'staging' && vars.SAM_LOGIN_PROJECT_ID || '' }}
       CLOUDFLARE_SAM_LOGIN_USER_IDS: ${{ inputs.environment_name == 'staging' && vars.SAM_LOGIN_USER_IDS || '' }}
+      # SAM agent grants (web/src/lib/sam-agent/README.md): the deploying environment's own variables, never an agent preview's.
+      CLOUDFLARE_SAM_FEEDBACK_TRIAGE_PROJECT_ID: ${{ !startsWith(inputs.environment_name, 'agent-') && vars.SAM_FEEDBACK_TRIAGE_PROJECT_ID || '' }}
+      CLOUDFLARE_SAM_FEEDBACK_TRIAGE_USER_IDS: ${{ !startsWith(inputs.environment_name, 'agent-') && vars.SAM_FEEDBACK_TRIAGE_USER_IDS || '' }}
+      CLOUDFLARE_SAM_FEEDBACK_TRIAGE_PROFILE_IDS: ${{ !startsWith(inputs.environment_name, 'agent-') && vars.SAM_FEEDBACK_TRIAGE_PROFILE_IDS || '' }}
       # Test calls (web/docs/meetings-testing.md): "on" in the staging environment's variables opens them there; never elsewhere.
       CLOUDFLARE_MEETINGS_TEST_CALLS: ${{ inputs.environment_name == 'staging' && vars.MEETINGS_TEST_CALLS || '' }}
       CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ inputs.workers_subdomain }}
@@ -291,6 +295,10 @@ jobs:
       # SAM login (web/src/lib/sam-login/README.md): the staging environment's own variables, never any other environment's.
       CLOUDFLARE_SAM_LOGIN_PROJECT_ID: ${{ inputs.environment_name == 'staging' && vars.SAM_LOGIN_PROJECT_ID || '' }}
       CLOUDFLARE_SAM_LOGIN_USER_IDS: ${{ inputs.environment_name == 'staging' && vars.SAM_LOGIN_USER_IDS || '' }}
+      # SAM agent grants (web/src/lib/sam-agent/README.md): the deploying environment's own variables, never an agent preview's.
+      CLOUDFLARE_SAM_FEEDBACK_TRIAGE_PROJECT_ID: ${{ !startsWith(inputs.environment_name, 'agent-') && vars.SAM_FEEDBACK_TRIAGE_PROJECT_ID || '' }}
+      CLOUDFLARE_SAM_FEEDBACK_TRIAGE_USER_IDS: ${{ !startsWith(inputs.environment_name, 'agent-') && vars.SAM_FEEDBACK_TRIAGE_USER_IDS || '' }}
+      CLOUDFLARE_SAM_FEEDBACK_TRIAGE_PROFILE_IDS: ${{ !startsWith(inputs.environment_name, 'agent-') && vars.SAM_FEEDBACK_TRIAGE_PROFILE_IDS || '' }}
       # Test calls (web/docs/meetings-testing.md): "on" in the staging environment's variables opens them there; never elsewhere.
       CLOUDFLARE_MEETINGS_TEST_CALLS: ${{ inputs.environment_name == 'staging' && vars.MEETINGS_TEST_CALLS || '' }}
       CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ inputs.workers_subdomain }}

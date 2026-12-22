@@ -164,6 +164,7 @@ BaseLayout (HTML shell, global CSS, meta tags)
 | `/api/admin/import` | Data import API | ADMIN |
 | `/dev/calls/test` | Make a test call (in-app calls T1): a short call starting now, two minutes unless asked, in a cohort the caller teaches or a community channel they moderate, with the caller as host; answers its room (JSON for `Accept: application/json`). Only in `astro dev`, on agent previews, and on staging with `MEETINGS_TEST_CALLS=on`; a 404 in production whatever is set (see `web/docs/meetings-testing.md`) | Session; a host of the place, flag `meetings` |
 | `/api/staging/sam-login` | A SAM agent signs in as one of sixteen fictional personas with its SAM OIDC token (POST), or ends its logins (DELETE); staging only, 404 unless `SAM_LOGIN_PROJECT_ID` and `SAM_LOGIN_USER_IDS` are set (see `web/src/lib/sam-login/README.md`) | SAM OIDC token of an allowed SAM user |
+| `/api/sam-agent/grant` | A scheduled SAM agent exchanges its SAM OIDC token (audience `<origin>/feedback-triage`) for a grant of about five minutes on the admin feedback API alone (POST), or revokes it (DELETE). No user or session is created; only the allowed SAM project, users and agent profiles; each token works once; 404 unless `SAM_FEEDBACK_TRIAGE_*` are set (see `web/src/lib/sam-agent/README.md`) | SAM OIDC token of the TTV Feedback Triage profile |
 | `/api/admin/platform-flags` | Flag audiences (GET; PUT `[key]` with `OFF`, `STAFF` or `ALL`) | ADMIN; tokens need `admin:read` (GET) or `admin:write` (PUT) |
 | `/api/platform/me` | The caller's spaces, capabilities, effective flags, unread counts per space and Tembo allowance; flag `spaces` | Session, browser only |
 | `/api/attention` | The caller's attention items, newest first (GET `?filter&cursor`); `/count` per space (GET); `/read` marks items, or everything up to a snapshot, read (POST); flag `spaces` | Session, browser only |
@@ -245,6 +246,9 @@ SQLite via Cloudflare D1, managed with Drizzle ORM. Schema at `web/src/lib/db/sc
 
 **Staging agent logins** (see `web/src/lib/sam-login/README.md`)
 - `staging_sam_login` — one login a SAM agent made with its OIDC token: the spent token id, the SAM project, user, task and workspace, the persona and its session, expiry and revocation. Middleware accepts a `ttv-sam-persona-*` session only while its row is live
+
+**SAM agent grants** (see `web/src/lib/sam-agent/README.md`)
+- `sam_agent_grant` — one exchange of a SAM OIDC token for a short-lived grant on one purpose's routes (`feedback-triage`): the spent token id, the grant's hash, the SAM project, user, profile, task, workspace and sessions, scopes, expiry, revocation and use count. Middleware accepts a `ttv_sag_` bearer only through a live row; `feedback.handledByAgentGrantId` names the grant behind an agent's change
 
 **Feedback** (see `web/docs/student-feedback.md`)
 - `feedback` — a signed-in user's note: kind, message, page URL, browser context JSON, status (NEW → IN_PROGRESS → RESOLVED/DECLINED), reply shown to the student, staff-only note, link to the fix

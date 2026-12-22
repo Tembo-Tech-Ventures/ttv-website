@@ -17,6 +17,7 @@ import {
 } from "@/lib/feedback/model";
 import { listFeedback } from "@/lib/feedback/store";
 import { getTheme, updateTheme } from "@/lib/feedback/theme-store";
+import { userActor } from "@/lib/feedback/staff";
 import { themeUpdateFromForm } from "@/lib/feedback/theme-api";
 import {
   FEEDBACK_THEME_CHANGES,
@@ -39,7 +40,7 @@ if (Astro.request.method === "POST") {
   try {
     const update = themeUpdateFromForm(form);
     const result = await updateTheme(env.DB, id, update.patch, {
-      actorId: Astro.locals.user!.id,
+      actor: userActor(Astro.locals.user!.id),
       studentMessage: update.studentMessage,
     });
     if (!result) return Astro.redirect(THEMES_PATH, 303);

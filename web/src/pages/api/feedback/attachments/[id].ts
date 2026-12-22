@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { env } from "cloudflare:workers";
 import { userHasAdminRole } from "@/lib/admin/roles";
+import { feedbackStaff } from "@/lib/feedback/staff";
 import { getFeedbackAttachmentObject } from "@/lib/feedback/store";
 
 const NOT_FOUND = () =>
@@ -11,12 +12,14 @@ const NOT_FOUND = () =>
 
 /**
  * Serves a feedback screenshot to the student who sent it and to admins
- * (including agents holding an admin personal access token). Screenshots can
+ * (including agents holding an admin personal access token, and
+ * feedback-triage SAM agent grants). Screenshots can
  * show anything on the student's screen, so they are never public, and a
  * stranger gets the same 404 as a missing file.
  */
 export const GET: APIRoute = async ({ params, locals }) => {
-  if (!locals.user) {
+  const agent = locals.samAgent ? feedbackStaff(locals, "read") : null;
+  if (!locals.user && !agent) {
     return new Response("Unauthorized", {
       status: 401,
       headers: { "Cache-Control": "no-store" },
@@ -26,8 +29,10 @@ export const GET: APIRoute = async ({ params, locals }) => {
   const attachment = await getFeedbackAttachmentObject(env.DB, params.id ?? "");
   if (!attachment) return NOT_FOUND();
   if (
-    attachment.ownerId !== locals.user.id &&
-    !(await userHasAdminRole(env.DB, locals.user.id))
+    !agent &&
+    (!locals.user ||
+      (attachment.ownerId !== locals.user.id &&
+        !(await userHasAdminRole(env.DB, locals.user.id))))
   ) {
     return NOT_FOUND();
   }

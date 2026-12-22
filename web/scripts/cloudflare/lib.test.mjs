@@ -193,6 +193,26 @@ describe("createGeneratedWranglerConfig", () => {
     expect(()=>createGeneratedWranglerConfig({...settings,betterAuthUrl:"https://example.com"})).toThrow("canonical staging");
   });
 
+  it("passes the feedback-triage SAM agent grant's allow-list to production and staging, all or nothing", () => {
+    const production = {workerName:"ttv-production",containerAppName:"container",d1Name:"db",d1Id:"id",bucketName:"bucket",queueName:"queue",vectorizeIndexName:"index",aiGatewayName:"gateway",primaryDomain:"tembotechventures.com",betterAuthUrl:"https://tembotechventures.com"};
+    const allowList = {SAM_FEEDBACK_TRIAGE_PROJECT_ID:"01KK26ZXDF2067T5592MBP4013",SAM_FEEDBACK_TRIAGE_USER_IDS:"user-1, user-2",SAM_FEEDBACK_TRIAGE_PROFILE_IDS:"01M5FFK2TEAN3DWR21V4DTKQ2H"};
+    vi.stubEnv("CLOUDFLARE_ENVIRONMENT_NAME","production");
+    expect(Object.keys(createGeneratedWranglerConfig(production).vars).filter((name) => name.startsWith("SAM_FEEDBACK_TRIAGE_"))).toEqual([]);
+    for (const [name, value] of Object.entries(allowList)) vi.stubEnv(`CLOUDFLARE_${name}`, value);
+    expect(createGeneratedWranglerConfig(production).vars).toMatchObject(allowList);
+    vi.stubEnv("CLOUDFLARE_ENVIRONMENT_NAME","staging");
+    expect(createGeneratedWranglerConfig({...production,primaryDomain:"staging.tembotechventures.com",betterAuthUrl:"https://staging.tembotechventures.com"}).vars).toMatchObject(allowList);
+    vi.stubEnv("CLOUDFLARE_ENVIRONMENT_NAME","agent-pr-12");
+    expect(()=>createGeneratedWranglerConfig({...production,primaryDomain:undefined,betterAuthUrl:"https://x.workers.dev"})).toThrow("SAM agent grants are never configured on agent previews.");
+    vi.stubEnv("CLOUDFLARE_ENVIRONMENT_NAME","production");
+    vi.stubEnv("CLOUDFLARE_SAM_FEEDBACK_TRIAGE_PROFILE_IDS","");
+    expect(()=>createGeneratedWranglerConfig(production)).toThrow("must all be set, or none");
+    vi.stubEnv("CLOUDFLARE_SAM_FEEDBACK_TRIAGE_PROFILE_IDS","profile:not-an-id");
+    expect(()=>createGeneratedWranglerConfig(production)).toThrow("must be SAM ids");
+    vi.stubEnv("CLOUDFLARE_SAM_FEEDBACK_TRIAGE_PROFILE_IDS"," , ");
+    expect(()=>createGeneratedWranglerConfig(production)).toThrow("must be SAM ids");
+  });
+
   it("includes deployment identity and every runtime binding", () => {
     vi.stubEnv("CLOUDFLARE_DEPLOYMENT_VERSION", "deadbeef");
     vi.stubEnv("CLOUDFLARE_AGENT_AUTH_ENABLED", "true");

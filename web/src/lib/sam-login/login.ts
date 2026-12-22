@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { getCookies } from "better-auth/cookies";
 import { samLoginAuthorized, samLoginConfig, type SamLoginConfig, type SamLoginEnvironment } from "./config";
-import { samKeySource, SamTokenError, verifySamToken, type KeySource, type SamClaims } from "./oidc";
+import { samKeySource, SamTokenError, verifySamToken, type KeySource, type SamClaims } from "@/lib/sam-oidc/oidc";
 import {
   isSamPersonaUserId,
   SAM_PERSONA_KEYS,

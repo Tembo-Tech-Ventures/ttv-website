@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { samLoginAuthorized, samLoginConfig } from "./config";
-import { ORIGIN, PROJECT_ID, SAM_USER_ID } from "./test-tokens";
+import { ORIGIN, PROJECT_ID, SAM_USER_ID } from "@/lib/sam-oidc/test-tokens";
 
 const staging = {
   DEPLOYMENT_ENVIRONMENT: "staging",

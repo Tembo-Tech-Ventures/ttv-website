@@ -1126,6 +1126,11 @@ export const feedback = sqliteTable(
     handledById: text("handledById").references(() => user.id, {
       onDelete: "set null",
     }),
+    /**
+     * Set instead of handledById when a SAM agent grant made the last change
+     * (src/lib/sam-agent/README.md). No foreign key, like the grant table itself.
+     */
+    handledByAgentGrantId: text("handledByAgentGrantId"),
     resolvedAt: integer("resolvedAt", { mode: "timestamp" }),
     themeId: text("themeId").references(() => feedbackTheme.id, {
       onDelete: "set null",
@@ -1402,6 +1407,39 @@ export const stagingSamLogin = sqliteTable("staging_sam_login", {
 }, table => [
   index("staging_sam_login_sam_user_idx").on(table.samUserId, table.createdAt),
   check("staging_sam_login_time_check", sql`${table.expiresAt} > ${table.createdAt}`),
+]);
+
+// One exchange of a SAM OIDC token for a short-lived grant on one purpose's production routes
+// (src/lib/sam-agent/README.md). The row is both the grant's authority and its audit trail: no
+// foreign keys, so the spent token id and who asked outlive everything else.
+export const samAgentGrant = sqliteTable("sam_agent_grant", {
+  id: text("id").primaryKey(),
+  purpose: text("purpose", { enum: ["feedback-triage"] }).notNull(),
+  /** The SAM token's id: each token makes one grant. */
+  jti: text("jti").notNull().unique(),
+  /** SHA-256 of the grant; the grant itself is never stored. */
+  tokenHash: text("tokenHash").notNull().unique(),
+  samProjectId: text("samProjectId").notNull(),
+  samUserId: text("samUserId").notNull(),
+  samProfileId: text("samProfileId").notNull(),
+  samSubject: text("samSubject").notNull(),
+  samTaskId: text("samTaskId"),
+  samWorkspaceId: text("samWorkspaceId"),
+  samAgentSessionId: text("samAgentSessionId"),
+  samChatSessionId: text("samChatSessionId"),
+  /** JSON array of the scopes granted. */
+  scopes: text("scopes").notNull(),
+  /** Epoch seconds, like staging_sam_login. */
+  tokenIssuedAt: integer("tokenIssuedAt").notNull(),
+  createdAt: integer("createdAt").notNull(),
+  expiresAt: integer("expiresAt").notNull(),
+  revokedAt: integer("revokedAt"),
+  lastUsedAt: integer("lastUsedAt"),
+  useCount: integer("useCount").notNull().default(0),
+}, table => [
+  index("sam_agent_grant_sam_user_idx").on(table.purpose, table.samUserId, table.createdAt),
+  check("sam_agent_grant_purpose_check", sql`${table.purpose} in ('feedback-triage')`),
+  check("sam_agent_grant_time_check", sql`${table.expiresAt} > ${table.createdAt}`),
 ]);
 
 // ─── Channels (src/lib/channels/README.md) ─────────────────

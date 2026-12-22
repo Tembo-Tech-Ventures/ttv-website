@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ADMIN, OTHER_STUDENT, STUDENT, createFeedbackTestDb } from "@/test/feedback-db";
 import { getFeedback, listFeedback, listFeedbackForUser, updateFeedback } from "./store";
+import { userActor } from "./staff";
 import { createTheme, getTheme, listThemeNoteIds, listThemes, updateTheme } from "./theme-store";
 
 const NOW = new Date("2026-10-21T12:00:00.000Z");
@@ -20,7 +21,7 @@ function setup() {
   let next = 0;
   const newId = () => `theme-${(next += 1)}`;
   const attach = (noteId: string, themeId: string | null) =>
-    updateFeedback(test.db, noteId, { themeId }, { actorId: ADMIN.id, now: NOW });
+    updateFeedback(test.db, noteId, { themeId }, { actor: userActor(ADMIN.id), now: NOW });
   return { ...test, note, newId, attach };
 }
 
@@ -91,7 +92,7 @@ describe("theme membership", () => {
     t.note("sensitive", STUDENT.id);
     t.note("fresh", STUDENT.id);
     await t.attach("themed", theme.id);
-    await updateFeedback(t.db, "sensitive", { sensitive: true }, { actorId: ADMIN.id });
+    await updateFeedback(t.db, "sensitive", { sensitive: true }, { actor: userActor(ADMIN.id) });
 
     const untriaged = await listFeedback(t.db, { statuses: ["NEW"], untriaged: true });
     expect(untriaged.map((note) => note.id)).toEqual(["fresh"]);
@@ -106,7 +107,7 @@ describe("theme membership", () => {
     await t.attach("a", theme.id);
 
     // Marking sensitive takes it off the theme in the same write.
-    await updateFeedback(t.db, "a", { sensitive: true }, { actorId: ADMIN.id });
+    await updateFeedback(t.db, "a", { sensitive: true }, { actor: userActor(ADMIN.id) });
     expect(await getFeedback(t.db, "a")).toMatchObject({ sensitive: true, theme: null });
     expect((await getTheme(t.db, theme.id))?.stats.notes).toBe(0);
 
@@ -115,11 +116,11 @@ describe("theme membership", () => {
       message: "A sensitive note cannot be attached to a theme.",
     });
     expect(
-      await updateFeedback(t.db, "a", { themeId: theme.id, sensitive: true }, { actorId: ADMIN.id })
+      await updateFeedback(t.db, "a", { themeId: theme.id, sensitive: true }, { actor: userActor(ADMIN.id) })
     ).toMatchObject({ outcome: "invalid" });
     // Clearing the flag and attaching in one update is allowed.
     expect(
-      (await updateFeedback(t.db, "a", { themeId: theme.id, sensitive: false }, { actorId: ADMIN.id }))
+      (await updateFeedback(t.db, "a", { themeId: theme.id, sensitive: false }, { actor: userActor(ADMIN.id) }))
         .outcome
     ).toBe("updated");
   });
@@ -161,11 +162,11 @@ describe("updateTheme", () => {
       t.db,
       "answered",
       { status: "RESOLVED", response: "Answered by hand" },
-      { actorId: ADMIN.id, now: NOW }
+      { actor: userActor(ADMIN.id), now: NOW }
     );
     // A note marked sensitive after attaching is detached, so it can never be
     // swept up by the theme.
-    await updateFeedback(t.db, "private", { sensitive: true }, { actorId: ADMIN.id });
+    await updateFeedback(t.db, "private", { sensitive: true }, { actor: userActor(ADMIN.id) });
     return { t, theme };
   }
 
@@ -175,7 +176,7 @@ describe("updateTheme", () => {
       t.db,
       theme.id,
       { status: "PLANNED", issueUrl: "https://github.com/o/r/issues/1" },
-      { actorId: ADMIN.id, now: NOW }
+      { actor: userActor(ADMIN.id), now: NOW }
     );
     expect(planned).toMatchObject({ status: "PLANNED", closedAt: null });
     expect((await getFeedback(t.db, "open-1"))?.status).toBe("NEW");
@@ -189,13 +190,13 @@ describe("updateTheme", () => {
       t.db,
       theme.id,
       { status: "IN_PROGRESS", issueUrl: "https://github.com/o/r/issues/1" },
-      { actorId: ADMIN.id, now: NOW }
+      { actor: userActor(ADMIN.id), now: NOW }
     );
     const shipped = await updateTheme(
       t.db,
       theme.id,
       { status: "SHIPPED", prUrl: "https://github.com/o/r/pull/2" },
-      { actorId: ADMIN.id, studentMessage: "Sessions now show a tick once watched.", now: later }
+      { actor: userActor(ADMIN.id), studentMessage: "Sessions now show a tick once watched.", now: later }
     );
 
     expect(shipped).toMatchObject({ status: "SHIPPED", closedAt: later });
@@ -221,7 +222,7 @@ describe("updateTheme", () => {
       t.db,
       theme.id,
       { status: "DECLINED", issueUrl: "https://github.com/o/r/issues/1" },
-      { actorId: ADMIN.id, studentMessage: "Not now: it adds a page we would have to maintain." }
+      { actor: userActor(ADMIN.id), studentMessage: "Not now: it adds a page we would have to maintain." }
     );
     expect(await getFeedback(t.db, "open-1")).toMatchObject({
       status: "DECLINED",
@@ -232,17 +233,17 @@ describe("updateTheme", () => {
 
   it("does not re-answer notes when a closed theme is edited, and reopening clears closedAt", async () => {
     const { t, theme } = await themed();
-    await updateTheme(t.db, theme.id, { status: "SHIPPED" }, { actorId: ADMIN.id, studentMessage: "First" });
-    await updateTheme(t.db, theme.id, { status: "DECLINED" }, { actorId: ADMIN.id, studentMessage: "Second" });
+    await updateTheme(t.db, theme.id, { status: "SHIPPED" }, { actor: userActor(ADMIN.id), studentMessage: "First" });
+    await updateTheme(t.db, theme.id, { status: "DECLINED" }, { actor: userActor(ADMIN.id), studentMessage: "Second" });
     expect((await getFeedback(t.db, "open-1"))?.response).toBe("First");
 
-    const reopened = await updateTheme(t.db, theme.id, { status: "COLLECTING" }, { actorId: ADMIN.id });
+    const reopened = await updateTheme(t.db, theme.id, { status: "COLLECTING" }, { actor: userActor(ADMIN.id) });
     expect(reopened).toMatchObject({ status: "COLLECTING", closedAt: null });
   });
 
   it("returns null for an unknown theme", async () => {
     const t = setup();
-    expect(await updateTheme(t.db, "missing", { status: "PLANNED" }, { actorId: ADMIN.id })).toBeNull();
+    expect(await updateTheme(t.db, "missing", { status: "PLANNED" }, { actor: userActor(ADMIN.id) })).toBeNull();
     expect(await getTheme(t.db, "")).toBeNull();
   });
 
