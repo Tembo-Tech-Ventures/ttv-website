@@ -330,7 +330,26 @@ describe("runFeedbackCli with a SAM OIDC token", () => {
     await runFeedbackCli(["list", "--json"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log: vi.fn(), warn });
     expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(warn).toHaveBeenCalledWith("Using the personal access token instead. SAM agent grant refused (404): Not found.");
+    expect(warn).toHaveBeenCalledWith("Using the personal access token instead. SAM agent grant unavailable (404): Not found.");
+  });
+
+  it("falls back when the site can't be reached for the exchange", async () => {
+    const fetchImpl = vi.fn(async (url) => {
+      if (url.toString().endsWith("/api/sam-agent/grant")) throw new TypeError("fetch failed");
+      return jsonResponse(LIST);
+    });
+    const warn = vi.fn();
+    await runFeedbackCli(["list", "--json"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log: vi.fn(), warn });
+    expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(warn.mock.calls[0][0]).toMatch(/SAM agent grant unavailable: could not reach/);
+  });
+
+  it.each([401, 403, 429])("never falls back on a %i refusal, so a PAT can't step around the allow-list", async (status) => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: "Refused." }, status));
+    await expect(
+      runFeedbackCli(["list"], { env: { SAM_OIDC_TOKEN: SAM_TOKEN, TTV_FEEDBACK_TOKEN: TOKEN }, fetchImpl, log: vi.fn(), warn: vi.fn() })
+    ).rejects.toThrow(`SAM agent grant refused (${status}): Refused.`);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("fails with the server's reason when there is no PAT to fall back on", async () => {

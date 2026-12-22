@@ -11,6 +11,7 @@ CREATE TABLE `sam_agent_grant` (
 	`samWorkspaceId` text,
 	`samAgentSessionId` text,
 	`samChatSessionId` text,
+	`samTriggeredBy` text,
 	`scopes` text NOT NULL,
 	`tokenIssuedAt` integer NOT NULL,
 	`createdAt` integer NOT NULL,

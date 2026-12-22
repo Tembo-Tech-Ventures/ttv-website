@@ -325,31 +325,45 @@ export async function downloadAttachments(fetchImpl, config, feedback, directory
   return saved;
 }
 
-/** Spends the SAM token on a grant for this one command. Throws with the server's reason. */
+/** A grant the site could not give: `unavailable` when it isn't switched on or wasn't reached. */
+class GrantUnavailableError extends FeedbackCliError {}
+
+/**
+ * Spends the SAM token on a grant for this one command. A 404 (grants not
+ * configured on this site) or a failed request is `GrantUnavailableError`;
+ * a refusal (401, 403, 429) is a plain FeedbackCliError with the server's reason.
+ */
 async function exchangeSamToken(fetchImpl, { samToken, baseUrl }) {
-  const response = await fetchImpl(new URL(GRANT_PATH, baseUrl), {
-    method: "POST",
-    redirect: "manual",
-    headers: { Authorization: `Bearer ${samToken}`, Accept: "application/json" },
-  });
-  const body = await response.json().catch(() => ({}));
-  if (response.status !== 201 || typeof body?.grant !== "string") {
-    throw new FeedbackCliError(`SAM agent grant refused (${response.status}): ${body?.error ?? "no reason given"}`);
+  let response;
+  try {
+    response = await fetchImpl(new URL(GRANT_PATH, baseUrl), {
+      method: "POST",
+      redirect: "manual",
+      headers: { Authorization: `Bearer ${samToken}`, Accept: "application/json" },
+    });
+  } catch {
+    throw new GrantUnavailableError(`SAM agent grant unavailable: could not reach ${baseUrl}`);
   }
-  return body.grant;
+  const body = await response.json().catch(() => ({}));
+  if (response.status === 201 && typeof body?.grant === "string") return body.grant;
+  const reason = `(${response.status}): ${body?.error ?? "no reason given"}`;
+  if (response.status === 404) throw new GrantUnavailableError(`SAM agent grant unavailable ${reason}`);
+  throw new FeedbackCliError(`SAM agent grant refused ${reason}`);
 }
 
 /**
  * The credential for this command: a SAM agent grant when SAM gave us a token,
- * else the personal access token. When the exchange fails and a PAT is there
- * too, the reason goes to stderr and the PAT is used.
+ * else the personal access token. Only when grants are unavailable here (not
+ * switched on, or the site unreachable) and a PAT is there too does the PAT
+ * stand in, with the reason on stderr. A refusal is final: falling back then
+ * would let any holder of the PAT step around the grant's allow-list.
  */
 async function credential(fetchImpl, config, warn) {
   if (config.samToken) {
     try {
       return { token: await exchangeSamToken(fetchImpl, config), grant: true };
     } catch (error) {
-      if (!config.token || !(error instanceof FeedbackCliError)) throw error;
+      if (!config.token || !(error instanceof GrantUnavailableError)) throw error;
       warn(`Using the personal access token instead. ${error.message}`);
     }
   }

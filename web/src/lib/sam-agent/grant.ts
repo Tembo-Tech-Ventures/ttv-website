@@ -93,10 +93,10 @@ async function exchange(env: SamAgentWorkerEnv, config: SamAgentConfig, request:
   const scopes = SAM_AGENT_SCOPES[config.purpose];
   const expiresAt = Math.min(claims.expiresAt, now + MAX_GRANT_SECONDS);
   const result = await env.DB.prepare(`INSERT INTO sam_agent_grant (id,purpose,jti,tokenHash,samProjectId,samUserId,samProfileId,samSubject,
-      samTaskId,samWorkspaceId,samAgentSessionId,samChatSessionId,scopes,tokenIssuedAt,createdAt,expiresAt)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(jti) DO NOTHING`)
+      samTaskId,samWorkspaceId,samAgentSessionId,samChatSessionId,samTriggeredBy,scopes,tokenIssuedAt,createdAt,expiresAt)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(jti) DO NOTHING`)
     .bind(id, config.purpose, claims.jti, await sha256Hex(grant), claims.projectId, claims.userId, claims.agentProfileId, claims.subject,
-      claims.taskId, claims.workspaceId, claims.agentSessionId, claims.chatSessionId, JSON.stringify(scopes), claims.issuedAt, now, expiresAt)
+      claims.taskId, claims.workspaceId, claims.agentSessionId, claims.chatSessionId, claims.triggeredBy, JSON.stringify(scopes), claims.issuedAt, now, expiresAt)
     .run();
   if ((result.meta.changes ?? 0) === 0) throw new GrantRequestError(401, "This SAM OIDC token has already been used.");
   return json(201, { grant, grantId: id, purpose: config.purpose, scopes, expiresAt: new Date(expiresAt * 1000).toISOString() });

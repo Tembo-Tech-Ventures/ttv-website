@@ -30,6 +30,7 @@ describe("verifySamToken", () => {
       agentSessionId: "agent-session-1",
       chatSessionId: "chat-1",
       agentProfileId: "profile-1",
+      triggeredBy: "user",
     });
   });
 

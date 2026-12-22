@@ -37,6 +37,8 @@ export interface SamClaims {
   chatSessionId: string | null;
   /** The SAM agent profile the session runs on; SAM also names it in the subject (`…:profile:<id>`). */
   agentProfileId: string | null;
+  /** How SAM started the session (`cron`, `mcp`, `user`, …), for the audit trail; never used to authorize. */
+  triggeredBy: string | null;
 }
 
 type Jwk = JsonWebKey & { kid?: string };
@@ -172,5 +174,6 @@ export async function verifySamToken(
     agentSessionId: optionalString(claims.agent_session_id),
     chatSessionId: optionalString(claims.chat_session_id),
     agentProfileId: optionalString(claims.agent_profile_id),
+    triggeredBy: optionalString(claims.triggered_by),
   };
 }

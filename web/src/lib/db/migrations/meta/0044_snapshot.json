@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ad837671-c5ba-4188-a12c-f954c5abdd9b",
+  "id": "07f9aee5-b4bb-4616-b642-2e27b88e69d7",
   "prevId": "29d71696-5ea7-483b-9831-325dfeff039f",
   "tables": {
     "access_request": {
@@ -7167,6 +7167,13 @@
         },
         "samChatSessionId": {
           "name": "samChatSessionId",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "samTriggeredBy": {
+          "name": "samTriggeredBy",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

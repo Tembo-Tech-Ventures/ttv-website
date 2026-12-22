@@ -104,7 +104,7 @@ short-lived `SAM_OIDC_TOKEN`, and the script:
 The grant reaches the feedback routes below and nothing else. It never signs
 anyone in. A note it changes shows "Feedback triage agent, SAM task …" as its
 last handler. Only the TTV Feedback Triage agent profile is allowed. Design,
-threat model and setup: `src/lib/sam-agent/README.md`.
+threat model, residual risk and setup: `src/lib/sam-agent/README.md`.
 
 ```
 exec_with_secrets
@@ -115,8 +115,9 @@ exec_with_secrets
 ```
 
 Use one `exec_with_secrets` call per command: each SAM token works once and
-lasts about five minutes. If the exchange is refused, the script says why on
-stderr. It then falls back to the personal access token when one is there.
+lasts about five minutes. If grants are unavailable (a 404 before the variables
+are set, or an unreachable site), the script says why on stderr and uses the
+personal access token when one is there. A refusal (401, 403, 429) is final.
 
 A credential the site doesn't accept now fails with its status. The script no
 longer follows the redirect to `/auth/login`, and the API answers a bad grant

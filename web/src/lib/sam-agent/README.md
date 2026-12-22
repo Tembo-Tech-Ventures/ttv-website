@@ -23,13 +23,15 @@ one command, on one purpose's routes, and on nothing else. No user, session or p
    `SAM_FEEDBACK_TRIAGE_PROFILE_IDS`. A token passes only if its project is the configured one, its
    user is listed and its agent profile is listed. The profile is signed too (`agent_profile_id`,
    and the subject's `:profile:<id>`), and the two must agree. This matters because every TTV agent
-   runs as the project owner's SAM user. Without the profile check, any TTV agent (implementer,
-   monitor, planner) could ask SAM for this audience and act as feedback staff. With it, only
-   sessions on the TTV Feedback Triage profile can. Unlike the staging persona login, this check
-   runs in any deployment where the variables are set, production included.
+   runs as the project owner's SAM user. Without the profile check, any TTV agent session
+   (implementer, monitor, planner) could ask SAM for this audience and act as feedback staff. With
+   it, only sessions on the TTV Feedback Triage profile can. That limits the session, not who
+   starts it: see "What is left" below. Unlike the staging persona login, this check runs in any
+   deployment where the variables are set, production included.
 3. **The exchange.** `POST /api/sam-agent/grant` with `Authorization: Bearer <SAM_OIDC_TOKEN>`:
    - Spends the token. `sam_agent_grant.jti` is unique, so a second use of the same token is a 401.
-   - Allows at most 240 grants an hour per SAM user and purpose.
+   - Allows about 240 grants an hour per SAM user and purpose (a backstop: counted before the
+     insert, so a burst can pass it by a few).
    - Returns `ttv_sag_<64 hex>`. Only its SHA-256 hash is stored.
    - The grant expires when the SAM token does (never later, and ten minutes at most).
 4. **Using the grant.** Middleware handles a `Bearer ttv_sag_…` request on its own path, before
@@ -90,17 +92,28 @@ It cannot:
 
 | Threat | Answer |
 |---|---|
-| Any other SAM project, user or agent profile, including every other TTV agent profile | 403 at the exchange: not on the allow-list |
+| A session on any other SAM project, user or agent profile, including every other TTV agent profile | 403 at the exchange: not on the allow-list |
 | A token for another site or purpose (staging's persona login, `https://tembotechventures.com` itself, `…/other`) | 401: the audience must match exactly. The persona login's audience is the bare origin, so neither accepts the other's token |
 | Replaying a captured SAM token | 401: its `jti` is already spent |
 | Replaying a captured grant | Works only until the SAM token's expiry (about five minutes), only on the routes above, and not at all once the CLI has revoked it. It lives only in the CLI's memory |
 | Forged or altered token, `alg: none`/HS256, a key the token points at | 401: RS256 only, against SAM's fixed key set |
-| A runaway agent loop | 240 grants an hour per SAM user; every grant and use is recorded |
+| A runaway agent loop | About 240 grants an hour per SAM user; every grant and use is recorded |
+| A session holding the old personal access token, refused a grant | The CLI falls back to the token only when grants are unavailable (a 404 or an unreachable site), never after a 401, 403 or 429 |
 | Cross-site request forgery | The grant is a header, never a cookie. Admin writes still refuse a foreign `Origin` |
 | SAM itself compromised (its signing key) | Out of scope: the same trust as any SAM secret today. The allow-list still limits the damage to feedback |
 
-What is left: anyone who can start a SAM session on the Feedback Triage profile in this project can
-use the grant. Those are the same people who could already use the stored token.
+What is left: the allow-list pins the SAM session's profile, not who started that session. Any
+person or agent in the TTV SAM project who can start a task on the Feedback Triage profile with
+their own instructions can get a grant. SAM's `dispatch_task` takes a profile and a free-form
+brief, so that includes another agent, for example one steered by a prompt injection. So does
+anyone who can edit that profile. Such a session could read every note and screenshot. It could
+also ship or decline a theme, which sends its message to every student on it.
+
+That is still far less than the personal access token it replaces, which acted as its owner on
+every admin page and API. Every grant row records the SAM task, workspace, sessions and
+`samTriggeredBy` (SAM's `triggered_by`, such as `cron` for a scheduled run), so a grant from an
+unexpected task shows up in the audit query below. If SAM documents a claim that marks scheduled
+runs, the allow-list can require it.
 
 ## Audit trail
 
@@ -109,7 +122,7 @@ else. Each row holds:
 
 - the purpose, the spent `jti` and the grant's hash;
 - the SAM project, user, profile and subject;
-- the task, workspace, agent session and chat;
+- the task, workspace, agent session and chat, and how SAM started the session (`samTriggeredBy`);
 - the scopes;
 - when the token was issued, when the grant was made, when it expires, when it was revoked;
 - `useCount` and `lastUsedAt`.
@@ -117,7 +130,7 @@ else. Each row holds:
 A note an agent changed points at its grant through `feedback.handledByAgentGrantId`.
 
 ```sql
-SELECT createdAt, samTaskId, samProfileId, useCount, lastUsedAt, revokedAt
+SELECT createdAt, samTaskId, samTriggeredBy, samProfileId, useCount, lastUsedAt, revokedAt
 FROM sam_agent_grant WHERE purpose = 'feedback-triage' ORDER BY createdAt DESC LIMIT 20;
 ```
 
@@ -133,8 +146,9 @@ In GitHub, Settings → Environments → `production` → Variables, set:
 
 None of them is a secret. Turning it on also needs a deploy: the next merge to `main` deploys
 production. Staging takes the same variables from its own environment. Agent previews never get
-them. With any of the three missing, `/api/sam-agent/grant` is a 404. Setting only some of them, or
-setting them for an agent preview, fails the deploy before anything changes.
+them: the workflow passes them only to environments not named `agent-*`, and the deploy script
+refuses them there too. With any of the three missing, `/api/sam-agent/grant` is a 404. Setting
+only some of them fails the deploy before anything changes.
 
 **To turn it off** at once, remove a variable (or a user or profile id) and redeploy. Live grants
 stop working on their next request. To end one grant, set its `revokedAt`.
@@ -160,9 +174,10 @@ site the audience names. For staging, use
 `https://staging.tembotechventures.com/feedback-triage`.
 
 **While the personal access token is still the fallback**, also pass
-`secretNames: ["TTV_FEEDBACK_TOKEN"]`. The CLI tries the SAM grant first. If the exchange fails
-(for example a 404 because the variables aren't set yet), it says why on stderr and uses the
-personal access token instead.
+`secretNames: ["TTV_FEEDBACK_TOKEN"]`. The CLI tries the SAM grant first. If grants are
+unavailable (a 404 because the variables aren't set yet, or the site can't be reached), it says
+why on stderr and uses the personal access token instead. A refusal (401, 403 or 429) is final,
+so the token never helps a session around the allow-list.
 
 ## Retiring the personal access token
 

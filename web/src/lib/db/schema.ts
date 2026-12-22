@@ -1427,6 +1427,8 @@ export const samAgentGrant = sqliteTable("sam_agent_grant", {
   samWorkspaceId: text("samWorkspaceId"),
   samAgentSessionId: text("samAgentSessionId"),
   samChatSessionId: text("samChatSessionId"),
+  /** How SAM started the session (`cron` for a scheduled run); recorded, never used to authorize. */
+  samTriggeredBy: text("samTriggeredBy"),
   /** JSON array of the scopes granted. */
   scopes: text("scopes").notNull(),
   /** Epoch seconds, like staging_sam_login. */

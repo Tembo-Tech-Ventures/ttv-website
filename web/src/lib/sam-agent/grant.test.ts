@@ -69,6 +69,7 @@ describe("exchanging a SAM token for a grant", () => {
       samWorkspaceId: "workspace-1",
       samAgentSessionId: "agent-session-1",
       samChatSessionId: "chat-1",
+      samTriggeredBy: "user",
       scopes: JSON.stringify(["admin:read", "admin:write"]),
       tokenIssuedAt: NOW,
       createdAt: NOW,
