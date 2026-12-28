@@ -8,11 +8,25 @@ import { execFileSync } from "node:child_process";
  * separately, each with the reason its attack surface is not exercised here.
  * Remove an entry as soon as its fix lands, so a regression fails loudly.
  *
- * Empty since 2026-11-09. Astro 7.3 and Sharp 0.35.5 patch the earlier Astro
- * and Sharp exceptions, and GitHub withdrew the braces advisory
- * (GHSA-vfj7-8cjw-p6xm) on 2026-10-23.
+ * Astro 7.3 and Sharp 0.35.5 patched the earlier Astro and Sharp exceptions,
+ * and GitHub withdrew the braces advisory (GHSA-vfj7-8cjw-p6xm) on 2026-10-23.
  */
-export const ALLOWLISTED_ADVISORIES = new Set();
+export const ALLOWLISTED_ADVISORIES = new Set([
+  // domutils <= 4.0.2, published 2026-12-22; fixed only in domutils 4.1.0.
+  // The one path is astro -> svgo 4.1.0 -> css-select 6 -> domutils 3.2.2.
+  // css-select 6 takes domutils ^3, and svgo 4.1.0 (the latest, also required
+  // by Astro 7.5) still pins css-select ^6, so no compatible upgrade exists.
+  // Astro imports svgo only inside its opt-in `svgoOptimizer`, which TTV never
+  // configures, so these functions never run on any input. Guarded by
+  // audit-ci.test.mjs. Remove these when a svgo release takes css-select 7 and
+  // the lock resolves domutils >= 4.1.0.
+  "GHSA-42h4-gpjh-8xhf", // removeSubsets() CPU use (high)
+  "GHSA-67qx-9g9r-35qr", // getFeed() nested media items (high)
+  "GHSA-qx47-vpjg-465w", // find()/findAll() quadratic time (moderate)
+  "GHSA-f3vc-4w2g-4762", // text extraction stack overflow (moderate)
+  "GHSA-5pwf-qwq7-cwxj", // findOne()/existsOne()/getElementById() stack overflow (moderate)
+  "GHSA-pvqx-4ghw-x6gp", // node position comparison quadratic time (moderate)
+]);
 
 const FAILING_SEVERITIES = new Set(["high", "critical"]);
 

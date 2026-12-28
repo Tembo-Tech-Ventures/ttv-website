@@ -47,7 +47,7 @@
     "agents": "0.30.1",
     "ai": "7.0.153",
     "astro": "7.4.12",
-    "better-auth": "~1.7.15",
+    "better-auth": "~1.7.32",
     "date-fns": "^4.4.0",
     "drizzle-orm": "^0.45.4",
     "github-slugger": "^2.0.0",
@@ -74,7 +74,7 @@
     "browserslist": "^4.28.7",
     "fast-uri": "^3.1.9",
     "http-cache-semantics": "^4.3.0",
-    "postcss-selector-parser": "^7.1.6",
+    "postcss-selector-parser": "^7.1.8",
     "smol-toml": "^1.9.1",
     "ws": "^8.23.1",
     "@lexical/headless": {
